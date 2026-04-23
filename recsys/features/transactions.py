@@ -1,7 +1,15 @@
 import numpy as np
 import pandas as pd
 import polars as pl
-from hopsworks import udf
+
+try:
+    from hopsworks import udf
+except ImportError:
+    def udf(*args, **kwargs):
+        def decorator(func):
+            return func
+
+        return decorator
 
 
 def convert_article_id_to_str(df: pl.DataFrame) -> pl.Series:
@@ -113,8 +121,9 @@ def convert_t_dat_to_epoch_milliseconds(df: pl.DataFrame) -> pl.Series:
     """
     return df["t_dat"].cast(pl.Int64) // 1_000_000
 
-@udf(return_type = float, mode="pandas")
-def month_sin(month :pd.Series):
+
+@udf(return_type=float, mode="pandas")
+def month_sin(month: pd.Series):
     """
     On-demand transformation function that sine of month for cyclical feature encoding.
 
@@ -126,8 +135,9 @@ def month_sin(month :pd.Series):
     """
     return np.sin(month * (2 * np.pi / 12))
 
-@udf(return_type = float, mode="pandas")
-def month_cos(month :pd.Series):
+
+@udf(return_type=float, mode="pandas")
+def month_cos(month: pd.Series):
     """
     On-demand transformation function that sine of month for cyclical feature encoding.
 
@@ -172,5 +182,23 @@ def compute_features_transactions(df: pl.DataFrame) -> pl.DataFrame:
                 pl.col("t_dat").dt.weekday().alias("day_of_week"),
             ]
         )
-        .with_columns([(pl.col("t_dat").cast(pl.Int64) // 1_000_000).alias("t_dat")])
+        .with_columns(
+            [
+                pl.col("month")
+                .map_elements(lambda month: float(np.sin(month * (2 * np.pi / 12))))
+                .alias("month_sin"),
+                pl.col("month")
+                .map_elements(lambda month: float(np.cos(month * (2 * np.pi / 12))))
+                .alias("month_cos"),
+            ]
+        )
+        .with_columns(
+            [
+                # Convert datetime to epoch milliseconds
+                (pl.col("t_dat").dt.timestamp() / 1_000)
+                .cast(pl.Int64)
+                .alias("t_dat")
+            ]
+        )
+        .unique(subset=["customer_id", "article_id", "t_dat"], keep="first")
     )

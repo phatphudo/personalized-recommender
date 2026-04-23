@@ -70,7 +70,7 @@ class HopsworksLLMRankingModel:
         ranking_deployment = ranking_model.deploy(
             name=cls.deployment_name,
             description="Deployment that search for item candidates and scores them based on customer metadata using "
-            "GPT 4",
+            "LLM",
             script_file=predictor_script_path,
             resources={"num_instances": 0},
             transformer=ranking_transformer,
@@ -112,9 +112,12 @@ class HopsworksLLMRankingModel:
 
     @classmethod
     def _prepare_secrets(cls):
-        if not settings.OPENAI_API_KEY:
+        secret_name = "OPENAI_API_KEY" if settings.LLM_PROVIDER == "openai" else "GEMINI_API_KEY"
+        secret_value = settings.OPENAI_API_KEY if settings.LLM_PROVIDER == "openai" else settings.GEMINI_API_KEY
+
+        if not secret_value:
             raise ValueError(
-                "Missing required secret: 'OPENAI_API_KEY'. Please ensure it is set in the .env file or config.py "
+                f"Missing required secret: '{secret_name}'. Please ensure it is set in the .env file or config.py "
                 "settings."
             )
         
@@ -125,11 +128,11 @@ class HopsworksLLMRankingModel:
         secrets_api = hopsworks.get_secrets_api()
         secrets = secrets_api.get_secrets()
         existing_secret_keys = [secret.name for secret in secrets]
-        if "OPENAI_API_KEY" in existing_secret_keys:
-            secrets_api._delete(name="OPENAI_API_KEY")
+        if secret_name in existing_secret_keys:
+            secrets_api._delete(name=secret_name)
 
         secrets_api.create_secret(
-            "OPENAI_API_KEY",
-            settings.OPENAI_API_KEY.get_secret_value(),
+            secret_name,
+            secret_value.get_secret_value(),
             project=project.name,
         )

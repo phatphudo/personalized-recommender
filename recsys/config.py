@@ -13,14 +13,25 @@ class CustomerDatasetSize(Enum):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
+    PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
     RECSYS_DIR: Path = Path(__file__).parent
+    DATA_DIR: Path = PROJECT_ROOT / "data"
+    ARTIFACTS_DIR: Path = PROJECT_ROOT / "artifacts"
+    LOCAL_ARTIFACTS_DIR: Path = ARTIFACTS_DIR / "local"
 
     # Hopsworks
     HOPSWORKS_API_KEY: SecretStr | None = None
 
-    # OpenAI
+    # Gemini
+    GEMINI_MODEL_ID: str = "gemini-2.5-flash"
+    GEMINI_API_KEY: SecretStr | None = None
+    LLM_PROVIDER: Literal["gemini", "openai"] = "gemini"
     OPENAI_MODEL_ID: str = "gpt-4o-mini"
     OPENAI_API_KEY: SecretStr | None = None
 
@@ -44,6 +55,8 @@ class Settings(BaseSettings):
     RANKING_EARLY_STOPPING_ROUNDS: int = 5
 
     # Inference
+    RECSYS_BACKEND: Literal["local", "hopsworks"] = "local"
+    LOCAL_CANDIDATE_TOP_K: int = 100
     RANKING_MODEL_TYPE: Literal["ranking", "llmranking"] = "ranking"
     CUSTOM_HOPSWORKS_INFERENCE_ENV: str = "custom_env_name"
 

@@ -161,7 +161,17 @@ def generate_interaction_data(trans_df):
     interaction_df = pl.DataFrame(interactions)
     sorted_df = interaction_df.sort(["customer_id", "t_dat"])
 
-    final_df = sorted_df.with_columns(
+    # Deduplicate: keep the highest interaction_score for each
+    # (customer_id, article_id, t_dat) triplet to satisfy the
+    # Hopsworks primary_key + event_time uniqueness constraint.
+    deduped_df = (
+        sorted_df
+        .sort(["customer_id", "article_id", "t_dat", "interaction_score"], descending=[False, False, False, True])
+        .unique(subset=["customer_id", "article_id", "t_dat"], keep="first")
+        .sort(["customer_id", "t_dat"])
+    )
+
+    final_df = deduped_df.with_columns(
         [
             pl.col("article_id")
             .alias("prev_article_id")
@@ -170,5 +180,5 @@ def generate_interaction_data(trans_df):
             .fill_null("START")
         ]
     )
-    
+
     return final_df

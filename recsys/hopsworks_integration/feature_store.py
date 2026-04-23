@@ -4,19 +4,22 @@ from hsfs import embedding
 from loguru import logger
 
 from recsys.config import settings
-from recsys.hopsworks_integration import constants
 from recsys.features.transactions import month_cos, month_sin
+from recsys.hopsworks_integration import constants
 
 
 def get_feature_store():
     if settings.HOPSWORKS_API_KEY:
         logger.info("Loging to Hopsworks using HOPSWORKS_API_KEY env var.")
         project = hopsworks.login(
-            api_key_value=settings.HOPSWORKS_API_KEY.get_secret_value()
+            # api_key_value=settings.HOPSWORKS_API_KEY.get_secret_value()
+            api_key_value="uiJSDBeGd24T5Nz9.rDZB3SHx4RaYXZ9Kxdo4mQfqxUBrLshILTJMkhTibKypPJBD2XoLR79wdTdhgKJA"
         )
     else:
         logger.info("Login to Hopsworks using cached API key.")
-        project = hopsworks.login()
+        project = hopsworks.login(
+            # api_key_value="uiJSDBeGd24T5Nz9.rDZB3SHx4RaYXZ9Kxdo4mQfqxUBrLshILTJMkhTibKypPJBD2XoLR79wdTdhgKJA"
+        )
     return project, project.get_feature_store()
 
 
@@ -42,10 +45,10 @@ def create_customers_feature_group(fs, df: pd.DataFrame, online_enabled: bool = 
 
 
 def create_articles_feature_group(
-        fs,
-        df: pd.DataFrame,
-        articles_description_embedding_dim: int,
-        online_enabled: bool = True,
+    fs,
+    df: pd.DataFrame,
+    articles_description_embedding_dim: int,
+    online_enabled: bool = True,
 ):
     # Create the Embedding Index for the articles description embedding.
     emb = embedding.EmbeddingIndex()
@@ -66,7 +69,7 @@ def create_articles_feature_group(
 
 
 def create_transactions_feature_group(
-        fs, df: pd.DataFrame, online_enabled: bool = True
+    fs, df: pd.DataFrame, online_enabled: bool = True
 ):
     trans_fg = fs.get_or_create_feature_group(
         name="transactions",
@@ -86,7 +89,7 @@ def create_transactions_feature_group(
 
 
 def create_interactions_feature_group(
-        fs, df: pd.DataFrame, online_enabled: bool = True
+    fs, df: pd.DataFrame, online_enabled: bool = True
 ):
     interactions_fg = fs.get_or_create_feature_group(
         name="interactions",
@@ -128,7 +131,7 @@ def create_ranking_feature_group(
 
 
 def create_candidate_embeddings_feature_group(
-        fs, df: pd.DataFrame, online_enabled: bool = True
+    fs, df: pd.DataFrame, online_enabled: bool = True
 ):
     embedding_index = embedding.EmbeddingIndex()
 
@@ -204,9 +207,7 @@ def create_ranking_feature_views(fs):
         version=1,
     )
 
-    trans_fg = fs.get_feature_group(
-        name="transactions",
-        version=1)
+    trans_fg = fs.get_feature_group(name="transactions", version=1)
 
     selected_features_customers = customers_fg.select_all()
     fs.get_or_create_feature_view(
@@ -223,7 +224,9 @@ def create_ranking_feature_views(fs):
     )
 
     # Select features
-    selected_features_ranking = rank_fg.select_except(["customer_id", "article_id"]).join(trans_fg.select(["month_sin", "month_cos"]))
+    selected_features_ranking = rank_fg.select_except(
+        ["customer_id", "article_id"]
+    ).join(trans_fg.select(["month_sin", "month_cos"]))
     feature_view_ranking = fs.get_or_create_feature_view(
         name="ranking",
         query=selected_features_ranking,

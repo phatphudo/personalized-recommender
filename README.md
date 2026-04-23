@@ -59,6 +59,23 @@ A deployed version of the Streamlit app is available here:
 
 See [INSTALL_AND_USAGE.md](INSTALL_AND_USAGE.md) for a full walkthrough covering environment setup, credentials, and running each pipeline stage.
 
+### Local Reproduction Without Hopsworks
+
+This repository now supports a fully local workflow that stores engineered features and trained models under `artifacts/local/` instead of using Hopsworks.
+
+Run:
+
+```bash
+make install
+make build-local-artifacts
+make start-ui
+```
+
+Notes:
+- `make build-local-artifacts` runs local feature engineering, retrieval training, ranking training, and candidate embedding generation.
+- `make start-ui` launches the Streamlit app against the local artifacts by default.
+- Hopsworks notebooks and integration code are still present as reference material from the original course, but they are no longer required to reproduce the project.
+
 ### Prerequisites
 
 | Category   | Details |
@@ -71,7 +88,7 @@ See [INSTALL_AND_USAGE.md](INSTALL_AND_USAGE.md) for a full walkthrough covering
 ### Costs
 
 - **Modules 1–4**: Completely free (Hopsworks free tier)
-- **Module 5** *(optional)*: ~$1–2 for OpenAI API usage
+- **Module 5** *(optional)*: small Gemini API cost depending on usage
 
 ## Module Breakdown
 
@@ -99,10 +116,10 @@ The [H&M Personalized Fashion Recommendations](https://www.kaggle.com/competitio
 
 | Layer | Tools |
 |-------|-------|
-| Feature engineering | Polars, Hopsworks Feature Store |
-| Model training | PyTorch, Hopsworks Model Registry |
-| Inference | KServe, Hopsworks Serverless |
-| LLM layer | OpenAI API |
+| Feature engineering | Polars |
+| Model training | TensorFlow Recommenders, CatBoost |
+| Inference | Local artifact store, Streamlit |
+| LLM layer | Gemini API |
 | UI | Streamlit |
 | Orchestration | GitHub Actions, Makefile |
 

@@ -1,21 +1,50 @@
+import logging
 import time
 from datetime import datetime
 
 import streamlit as st
 from langchain.chains import LLMChain
-from langchain.prompts import PromptTemplate
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
-from sentence_transformers import SentenceTransformer
+from langchain.prompts import PromptTemplate
 
 from recsys.config import settings
+from recsys.devices import build_sentence_transformer
 
 from .feature_group_updater import get_fg_updater
 from .interaction_tracker import get_tracker
 from .utils import (
     fetch_and_process_image,
+    get_article_feature_row,
+    get_item_description,
     get_item_image_url,
+    preload_recommendation_images,
     print_header,
     process_description,
+)
+
+logger = logging.getLogger(__name__)
+MIN_LLM_ITEMS_PER_CATEGORY = 3
+MAX_LLM_ITEMS_PER_CATEGORY = 5
+
+FEMALE_HINTS = (
+    "ladieswear",
+    "womens",
+    "women",
+    "lady",
+    "lingerie",
+    "mama",
+    "girl",
+)
+MALE_HINTS = (
+    "menswear",
+    "men",
+    "boy",
+)
+NEUTRAL_HINTS = (
+    "sport",
+    "divided",
+    "accessories",
 )
 
 
@@ -29,10 +58,11 @@ def initialize_llm_state():
         st.session_state.llm_extra_items = {}
 
 
-def display_item(item_id, score, articles_fv, customer_id, tracker, source):
+def display_item(item_id, score, articles_fv, customer_id, tracker, source, img=None):
     """Display a single item with its interactions"""
-    image_url = get_item_image_url(item_id, articles_fv)
-    img = fetch_and_process_image(image_url)
+    if img is None:
+        image_url = get_item_image_url(item_id, articles_fv)
+        img = fetch_and_process_image(image_url)
 
     if img:
         st.image(img, use_column_width=True)
@@ -43,10 +73,8 @@ def display_item(item_id, score, articles_fv, customer_id, tracker, source):
         if st.button("📝 View Details", key=details_key):
             tracker.track(customer_id, item_id, "click")
             with st.expander("Item Details", expanded=True):
-                description = process_description(
-                    articles_fv.get_feature_vector({"article_id": item_id})[-2]
-                )
-                st.write(description)
+                description = get_item_description(item_id, articles_fv)
+                st.write(process_description(description) if description else "No details available.")
 
         # Buy button
         buy_key = f"{source}_buy_{item_id}"
@@ -152,6 +180,13 @@ def customer_recommendations(
         )
         return
 
+    visible_item_ids = [
+        str(item_id)
+        for item_id, _ in st.session_state.customer_recs
+        if tracker.should_show_item(customer_id, item_id)
+    ]
+    prefetched_images = preload_recommendation_images(visible_item_ids, articles_fv)
+
     # Display items in 3x4 grid
     for row in range(3):
         cols = st.columns(4)
@@ -168,6 +203,7 @@ def customer_recommendations(
                             customer_id,
                             tracker,
                             "customer",
+                            img=prefetched_images.get(str(item_id)),
                         )
                 else:
                     # Replace purchased item with one from extras
@@ -179,11 +215,20 @@ def customer_recommendations(
 
 
 def get_fashion_chain(api_key):
-    model = ChatOpenAI(
-        model_name=settings.OPENAI_MODEL_ID,
-        temperature=0.7,
-        openai_api_key=api_key,
-    )
+    if settings.LLM_PROVIDER == "openai":
+        logger.info("Initializing OpenAI fashion chain with model '%s'", settings.OPENAI_MODEL_ID)
+        model = ChatOpenAI(
+            model_name=settings.OPENAI_MODEL_ID,
+            temperature=0.7,
+            openai_api_key=api_key,
+        )
+    else:
+        logger.info("Initializing Gemini fashion chain with model '%s'", settings.GEMINI_MODEL_ID)
+        model = ChatGoogleGenerativeAI(
+            model=settings.GEMINI_MODEL_ID,
+            temperature=0.7,
+            google_api_key=api_key,
+        )
     template = """
     You are a fashion recommender for H&M. 
     
@@ -218,6 +263,7 @@ def get_fashion_chain(api_key):
 def get_fashion_recommendations(user_input, fashion_chain, gender):
     """Get recommendations from the LLM"""
     response = fashion_chain.run(user_input=user_input, gender=gender)
+    logger.info("LLM raw response: %s", response)
     items = response.strip().split(" | ")
 
     outfit_summary = items[-1] if len(items) > 1 else "No summary available."
@@ -232,16 +278,81 @@ def get_fashion_recommendations(user_input, fashion_chain, gender):
         except ValueError:
             parsed_items.append(("🔷", "Item", item))
 
+    logger.info("LLM parsed items: %s", parsed_items)
+    logger.info("LLM outfit summary: %s", outfit_summary)
+
     return parsed_items, outfit_summary
 
 
-def display_llm_item(item_data, col, articles_fv, customer_id, tracker):
+def is_item_match_for_gender(item_id, articles_fv, gender: str) -> bool:
+    article_row = get_article_feature_row(item_id, articles_fv)
+    if article_row is None:
+        return False
+
+    searchable_text = " ".join(
+        str(article_row.get(column, "")).lower()
+        for column in ["index_group_name", "index_name", "section_name", "department_name"]
+    )
+
+    has_female_hint = any(token in searchable_text for token in FEMALE_HINTS)
+    has_male_hint = any(token in searchable_text for token in MALE_HINTS)
+    has_neutral_hint = any(token in searchable_text for token in NEUTRAL_HINTS)
+
+    if gender.lower() == "female":
+        return (has_female_hint and not has_male_hint) or (
+            has_neutral_hint and not has_male_hint
+        )
+
+    return (has_male_hint and not has_female_hint) or (
+        has_neutral_hint and not has_female_hint
+    )
+
+
+def split_llm_catalog_items(
+    description: str,
+    primary_items,
+    fallback_items,
+    customer_id: str,
+    tracker,
+    min_items: int = MIN_LLM_ITEMS_PER_CATEGORY,
+    max_items: int = MAX_LLM_ITEMS_PER_CATEGORY,
+):
+    shown_items = []
+    extra_items = []
+    seen_item_ids = set()
+
+    def add_from_pool(pool, fill_extras: bool):
+        for item in pool:
+            item_id = str(item[0])
+            if item_id in seen_item_ids or not tracker.should_show_item(
+                customer_id, item_id
+            ):
+                continue
+
+            seen_item_ids.add(item_id)
+            wrapped_item = (description, item)
+
+            if len(shown_items) < max_items:
+                shown_items.append(wrapped_item)
+            elif fill_extras:
+                extra_items.append(wrapped_item)
+
+    add_from_pool(primary_items, fill_extras=True)
+
+    if len(shown_items) < min_items:
+        add_from_pool(fallback_items, fill_extras=True)
+
+    return shown_items, extra_items
+
+
+def display_llm_item(item_data, col, articles_fv, customer_id, tracker, img=None):
     """Display a single LLM recommendation item and handle interactions"""
     description, item = item_data
     item_id = str(item[0])
 
-    image_url = get_item_image_url(item_id, articles_fv)
-    img = fetch_and_process_image(image_url)
+    if img is None:
+        image_url = get_item_image_url(item_id, articles_fv)
+        img = fetch_and_process_image(image_url)
 
     if not img:
         return False
@@ -252,7 +363,8 @@ def display_llm_item(item_data, col, articles_fv, customer_id, tracker):
     if col.button("📝 View Details", key=f"llm_details_{item_id}"):
         tracker.track(customer_id, item_id, "click")
         with col.expander("Item Details", expanded=True):
-            col.write(process_description(item[-2]))
+            description = get_item_description(item_id, articles_fv)
+            col.write(process_description(description) if description else "No details available.")
 
     # Buy button
     if col.button("🛒 Buy", key=f"llm_buy_{item_id}"):
@@ -285,6 +397,12 @@ def display_category_items(emoji, category, items, articles_fv, customer_id, tra
 
         need_rerun = False
         remaining_items = []
+        visible_item_ids = [
+            str(item_data[1][0])
+            for item_data in items
+            if tracker.should_show_item(customer_id, item_data[1][0])
+        ]
+        prefetched_images = preload_recommendation_images(visible_item_ids, articles_fv)
 
         # Display items row by row
         for row in range(num_rows):
@@ -298,7 +416,12 @@ def display_category_items(emoji, category, items, articles_fv, customer_id, tra
                 if tracker.should_show_item(customer_id, item_data[1][0]):
                     with cols[idx]:
                         if display_llm_item(
-                            item_data, cols[idx], articles_fv, customer_id, tracker
+                            item_data,
+                            cols[idx],
+                            articles_fv,
+                            customer_id,
+                            tracker,
+                            img=prefetched_images.get(str(item_data[1][0])),
                         ):
                             need_rerun = True
                         else:
@@ -317,7 +440,7 @@ def llm_recommendations(articles_fv, api_key, customer_id):
     initialize_llm_state()
 
     tracker = get_tracker()
-    embedding_model = SentenceTransformer(settings.FEATURES_EMBEDDING_MODEL_ID)
+    embedding_model = build_sentence_transformer(settings.FEATURES_EMBEDDING_MODEL_ID)
 
     # Gender selection
     gender = st.selectbox("Select gender:", ("Male", "Female"))
@@ -327,6 +450,13 @@ def llm_recommendations(articles_fv, api_key, customer_id):
         "I'm going to the beach for a week-long vacation. What items do I need?",
         "I have a formal winter wedding to attend next month. What should I wear?",
         "I'm starting a new job at a tech startup with a casual dress code. What items should I add to my wardrobe?",
+        "I'm packing for a 3-day business trip with one client dinner. What should I bring?",
+        "I want a smart-casual outfit for a first date at a nice restaurant.",
+        "I need a comfortable airport travel outfit that still looks polished.",
+        "I'm going to a summer music festival and want something stylish but practical.",
+        "I need a capsule wardrobe for a rainy week in a big city.",
+        "I'm attending a holiday party at work. What should I wear?",
+        "I want a gym-to-brunch outfit that can work for both.",
         "Custom input",
     ]
 
@@ -358,17 +488,18 @@ def llm_recommendations(articles_fv, api_key, customer_id):
                     similar_items = get_similar_items(
                         description, embedding_model, articles_fv
                     )
-                    shown_items = []
-                    extra_items = []
-
-                    # Split items into shown and extra
-                    for item in similar_items:
-                        if len(shown_items) < 5 and tracker.should_show_item(
-                            customer_id, item[0]
-                        ):
-                            shown_items.append((description, item))
-                        elif tracker.should_show_item(customer_id, item[0]):
-                            extra_items.append((description, item))
+                    gender_matched_items = [
+                        item
+                        for item in similar_items
+                        if is_item_match_for_gender(item[0], articles_fv, gender)
+                    ]
+                    shown_items, extra_items = split_llm_catalog_items(
+                        description=description,
+                        primary_items=gender_matched_items,
+                        fallback_items=similar_items,
+                        customer_id=customer_id,
+                        tracker=tracker,
+                    )
 
                     if shown_items:
                         st.session_state.llm_recommendations.append(
@@ -413,6 +544,12 @@ def llm_recommendations(articles_fv, api_key, customer_id):
         # Track which items to keep
         remaining_items = []
         category_updated = False
+        visible_item_ids = [
+            str(item_data[1][0])
+            for item_data in items
+            if tracker.should_show_item(customer_id, item_data[1][0])
+        ]
+        prefetched_images = preload_recommendation_images(visible_item_ids, articles_fv)
 
         # Display items
         for idx, item_data in enumerate(items):
@@ -423,7 +560,12 @@ def llm_recommendations(articles_fv, api_key, customer_id):
                 with cols[idx % n_cols]:
                     # Display and handle purchase
                     was_purchased = display_llm_item(
-                        item_data, cols[idx % n_cols], articles_fv, customer_id, tracker
+                        item_data,
+                        cols[idx % n_cols],
+                        articles_fv,
+                        customer_id,
+                        tracker,
+                        img=prefetched_images.get(str(item_id)),
                     )
 
                     if was_purchased:
@@ -459,4 +601,4 @@ def get_similar_items(description, embedding_model, articles_fv):
     """Get similar items based on description embedding"""
     description_embedding = embedding_model.encode(description)
 
-    return articles_fv.find_neighbors(description_embedding, k=25)
+    return articles_fv.find_neighbors(description_embedding, k=100)

@@ -6,6 +6,9 @@ install:
 	. .venv/bin/activate
 	uv pip install --all-extras --requirement pyproject.toml
 
+build-local-artifacts:
+	uv run python tools/build_local_artifacts.py
+
 start-ui:
 	RANKING_MODEL_TYPE=ranking uv run python -m streamlit run streamlit_app.py
 
@@ -16,6 +19,8 @@ clean-hopsworks-resources:
 	uv run python tools/clean_hopsworks_resources.py
 
 all: feature-engineering train-retrieval train-ranking create-embeddings create-deployments schedule-materialization-jobs
+
+all-local: build-local-artifacts start-ui
 
 feature-engineering:
 	uv run ipython notebooks/1_fp_computing_features.ipynb

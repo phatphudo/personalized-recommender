@@ -3,7 +3,10 @@ import logging
 import hopsworks
 from langchain import PromptTemplate, LLMChain
 from langchain_core.output_parsers import BaseOutputParser
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
+
+from recsys.config import settings
 
 
 class ScoreOutputParser(BaseOutputParser[float]):
@@ -69,7 +72,10 @@ class Predict(object):
     def _retrieve_secrets(self):
         project = hopsworks.login()
         secrets_api = hopsworks.get_secrets_api()
-        self.openai_api_key = secrets_api.get_secret("OPENAI_API_KEY").value
+        if settings.LLM_PROVIDER == "openai":
+            self.llm_api_key = secrets_api.get_secret("OPENAI_API_KEY").value
+        else:
+            self.llm_api_key = secrets_api.get_secret("GEMINI_API_KEY").value
 
     def predict(self, inputs):
         logging.info(f"✅ Inputs: {inputs}")
@@ -79,12 +85,14 @@ class Predict(object):
         features = inputs[0].pop("ranking_features")[:20]
         article_ids = inputs[0].pop("article_ids")[:20]
 
-        # Preprocess features for OpenAI model input
+        # Preprocess features for LLM model input
         preprocessed_features_candidates = self._preprocess_features(features)
         logging.info(f"predict -> Preprocessed features: {preprocessed_features_candidates}")
         logging.info(f"Article IDs: {article_ids}")
 
-        logging.info(f"🦅 Predicting with OpenAI model for {len(features)} instances")
+        logging.info(
+            f"🦅 Predicting with {settings.LLM_PROVIDER} model for {len(features)} instances"
+        )
 
         scores = []
         for candidate in preprocessed_features_candidates:
@@ -107,7 +115,7 @@ class Predict(object):
     def _preprocess_features(self, features):
         """
         Convert ranking features into a natural language description
-        suitable for OpenAI model input.
+        suitable for LLM model input.
         """
         preprocessed = []
         for feature_set in features:
@@ -119,11 +127,18 @@ class Predict(object):
         return preprocessed
 
     def _build_lang_chain(self):
-        model = ChatOpenAI(
-            model_name='gpt-4o-mini-2024-07-18',
-            temperature=0.7,
-            openai_api_key=self.openai_api_key,
-        )
+        if settings.LLM_PROVIDER == "openai":
+            model = ChatOpenAI(
+                model_name=settings.OPENAI_MODEL_ID,
+                temperature=0.7,
+                openai_api_key=self.llm_api_key,
+            )
+        else:
+            model = ChatGoogleGenerativeAI(
+                model=settings.GEMINI_MODEL_ID,
+                temperature=0.7,
+                google_api_key=self.llm_api_key,
+            )
         prompt = PromptTemplate(
             input_variables=self.input_variables,
             template=PROMPT_TEMPLATE,

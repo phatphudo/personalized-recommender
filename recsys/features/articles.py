@@ -123,6 +123,12 @@ def generate_embeddings_for_dataframe(
     return df_with_embeddings
 
 
+def build_embedding_model(model_id: str) -> SentenceTransformer:
+    from recsys.devices import build_sentence_transformer
+
+    return build_sentence_transformer(model_id)
+
+
 def get_image_url(article_id):
     url_start = "https://repo.hops.works/dev/jdowling/h-and-m/images/0"
 

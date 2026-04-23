@@ -3,9 +3,14 @@ import math
 import random
 from datetime import datetime
 
-import hopsworks
 import pandas as pd
 import streamlit as st
+
+from recsys.config import settings
+from recsys.local_backend import get_local_service
+
+if settings.RECSYS_BACKEND == "hopsworks":
+    import hopsworks
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -18,6 +23,9 @@ class FeatureGroupUpdater:
 
     def _initialize_feature_groups(self) -> None:
         """Initialize connection to Hopsworks Feature Groups"""
+        if settings.RECSYS_BACKEND == "local":
+            return
+
         try:
             if "feature_group" not in st.session_state:
                 logger.info("📡 Initializing Hopsworks Feature Groups connection...")
@@ -87,6 +95,11 @@ class FeatureGroupUpdater:
 
     def insert_transaction(self, purchase_data: dict) -> bool:
         """Insert a single transaction into transactions feature group"""
+        if settings.RECSYS_BACKEND == "local":
+            get_local_service().record_purchase(purchase_data)
+            logger.info("Recorded transaction in local recommender state")
+            return True
+
         try:
             transaction_df = self._prepare_transaction_for_insertion(purchase_data)
 
@@ -132,6 +145,9 @@ class FeatureGroupUpdater:
 
     def process_interactions(self, tracker, force: bool = False) -> bool:
         """Process and insert interactions immediately"""
+        if settings.RECSYS_BACKEND == "local":
+            return not tracker.get_interactions_data().empty
+
         try:
             interactions_df = tracker.get_interactions_data()
 

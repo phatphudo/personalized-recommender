@@ -24,7 +24,7 @@
 
 # 🚀 Installation and Usage Guide
 
-This guide will help you set up and run a machine learning pipeline that includes feature engineering, model training, and deployment using Hopsworks and OpenAI.
+This guide will help you set up and run a machine learning pipeline that includes feature engineering, model training, and deployment using Hopsworks and Gemini.
 
 # 📑 Table of Contents
 
@@ -54,7 +54,7 @@ The project requires access to these cloud services:
 |---------|---------|------|---------------------|-------------|
 | [Hopsworks](https://rebrand.ly/serverless-github) | AI Lakehouse for feature store, model registry, and serving | Free tier available | `HOPSWORKS_API_KEY` | [Create API Key](https://docs.hopsworks.ai/latest/user_guides/projects/api_key/create_api_key/) |
 | [GitHub Actions](https://github.com/features/actions) | Compute & Automation | Free for public repos | - | - |
-| [OpenAI API](https://openai.com/index/openai-api/) | LLM API for recommender system | Pay-per-use | `OPENAI_API_KEY` | [Quick Start Guide](https://platform.openai.com/docs/quickstart) |
+| Gemini API | LLM API for recommender system | Pay-per-use | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/) |
 
 # 🎯 Getting Started
 
@@ -97,7 +97,42 @@ Before running any components:
    ```
 2. Open `.env` and configure the required credentials following the inline comments and the recommendations from the [Cloud Services](#-prerequisites) section.
 
+# 🖥️ Local Reproduction Without Hopsworks
+
+If you want to reproduce the course project locally without the Hopsworks framework, use the local artifact pipeline instead of the notebooks and managed deployments.
+
+## Recommended Local Flow
+
+1. Build local features and models:
+   ```bash
+   make build-local-artifacts
+   ```
+
+   This writes:
+   - engineered feature tables to `artifacts/local/features/`
+   - trained models and metadata to `artifacts/local/models/`
+
+2. Start the Streamlit app:
+   ```bash
+   make start-ui
+   ```
+
+3. Open:
+   ```text
+   http://localhost:8501
+   ```
+
+## What Changed
+
+- Feature groups are replaced by local parquet artifacts.
+- Model registry artifacts are replaced by local model files.
+- Hopsworks deployments are replaced by in-process local inference inside the Streamlit app.
+- Hopsworks credentials are not required for the local workflow.
+
 # ⚡️ Running the H&M Personalized Recommender
+
+> [!NOTE]
+> The commands below describe the original Hopsworks-backed course flow. They are still useful as reference, but they are no longer required for the local reproduction path above.
 
 ## Notebooks
 
@@ -252,7 +287,7 @@ Set up required environment variables as GitHub Actions secrets:
 2. Click "New repository secret"
 3. Add required secrets:
    - `HOPSWORKS_API_KEY`
-   - `OPENAI_API_KEY`
+   - `GEMINI_API_KEY`
 
 [📚 Set up GitHub Actions Secrets Guide](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions?tool=webui)
 
@@ -268,7 +303,7 @@ If you have `GitHub CLI` installed, instead of settings the GitHub Actions secre
 
 ```bash
 gh secret set HOPSWORKS_API_KEY
-gh secret set OPENAI_API_KEY
+gh secret set GEMINI_API_KEY
 ```
 
 ### 3. Execute Pipeline
